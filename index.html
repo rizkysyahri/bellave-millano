@@ -30,7 +30,7 @@ nav a{color:var(--ink);text-decoration:none;font-size:14px}
 .hr{background:#1f2a44;color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:space-between;padding:28px;aspect-ratio:4/5;width:min(100%,380px);justify-self:end}
 .hr span{font:500 150px/1 var(--serif);margin:auto 0}
 .hr small{letter-spacing:.36em;font-size:11px;opacity:.8}
-.waf{position:fixed;right:16px;bottom:calc(16px + env(safe-area-inset-bottom,0px));z-index:15;background:#1f8f4e;color:#fff;border:0;padding:11px 18px;border-radius:99px;font-size:14px;box-shadow:0 4px 14px rgba(0,0,0,.2)}
+.waf{display:inline-block;position:fixed;right:16px;bottom:calc(16px + env(safe-area-inset-bottom,0px));z-index:15;background:#1f8f4e;color:#fff;border:0;padding:11px 18px;border-radius:99px;font-size:14px;text-decoration:none;box-shadow:0 4px 14px rgba(0,0,0,.2)}
 @media(max-width:760px){.hero{grid-template-columns:1fr}.hr{justify-self:stretch;width:100%;aspect-ratio:16/9}.hr span{font-size:90px}}
 .hero h1{font:500 clamp(50px,8vw,112px)/.94 var(--serif);margin:0 0 24px;letter-spacing:-.02em}
 .hero p{max-width:46ch;color:var(--mute);font-size:18px;margin:0}
@@ -101,11 +101,13 @@ body.admin #adminL{display:none}
 </header>
 
 <div class="bar" id="bar">
-  <b>Edit mode — changes are saved in this browser as a draft</b>
+  <b>Edit mode — changes save in this browser as a draft only</b>
+  <span id="dirtyB" style="display:none;background:#c0392b;padding:4px 10px;border-radius:99px;font-size:12px">● Unpublished — not visible to other visitors yet</span>
   <button id="addP">Add product</button>
   <button id="cmP">Edit site content</button>
   <button id="setP">Store settings</button>
-  <button id="expP">Download products.json</button>
+  <button id="ordP">Orders</button>
+  <button id="expP" style="background:#1f8f4e;border-color:#1f8f4e">Publish (download products.json)</button>
   <button id="impP">Import</button>
   <button id="outP">Exit</button>
   <input type="file" id="impF" accept=".json" hidden>
@@ -195,7 +197,16 @@ body.admin #adminL{display:none}
   <div class="actions"><button class="ghost" id="jX">Close</button><button class="primary" id="jC">Copy text</button></div>
 </div></div>
 
-<button class="waf" id="waF">Chat WhatsApp</button>
+<div class="modal" id="om"><div class="box">
+  <h2>Orders (manual log)</h2>
+  <p style="margin:0 0 12px;color:var(--mute);font-size:13px">Catat Order ID dari chat WhatsApp pembeli di sini setelah dapat bukti bayar. Catatan ini cuma di browser kamu — tidak ikut terpublish, tidak sinkron ke device lain.</p>
+  <div class="two"><input id="oId" placeholder="Order ID (dari WA)"><input id="oTotal" placeholder="Total (opsional)"></div>
+  <div class="actions"><button class="primary" id="oAdd" type="button">Add order</button></div>
+  <div id="oList" style="margin-top:16px"></div>
+  <div class="actions"><button class="ghost" id="omX">Close</button></div>
+</div></div>
+
+<a class="waf" id="waF" href="#" target="_blank" rel="noopener noreferrer">Chat WhatsApp</a>
 <div class="toast" id="toast" role="status"></div>
 
 <script>
@@ -210,7 +221,15 @@ const SITE_DEF={brand:"BELLAVE MILANO",heroT:"Wear the elegance.",heroP:"Gaya ya
 const SITE_FIELDS=[["brand","Store name (logo)",0],["heroT","Hero headline",0],["heroP","Hero text",1],["colT","Collection title",0],["colS","Collection subtitle",0],["stT","Story headline",0],["stP","Story text",1],["ftL","Footer left",0],["ftR","Footer right",0]];
 function applySite(){D.site=Object.assign({},SITE_DEF,D.site);SITE_FIELDS.forEach(([k])=>{$(k).textContent=D.site[k]});document.title=D.site.brand+" — Essential Collection"}
 const KEY="bellave_draft_v1";
-let D=null,filter="Semua",bag=[],editId=null,pendingImg=undefined;
+const OKEY="bellave_orders_v1";
+let ORDERS=[];
+function loadOrders(){try{const v=localStorage.getItem(OKEY);ORDERS=v?JSON.parse(v):[]}catch(e){ORDERS=[]}}
+function persistOrders(){try{localStorage.setItem(OKEY,JSON.stringify(ORDERS))}catch(e){toast("Could not save orders — storage is full or blocked")}}
+function renderOrders(){
+  $("oList").innerHTML=ORDERS.length?ORDERS.map(o=>`<div class="item"><div><b>${esc(o.id)}</b>${o.total?" — "+esc(o.total):""}</div><div style="display:flex;gap:6px;align-items:center"><button data-tog="${esc(o.id)}" style="font-size:12px;padding:4px 10px;border:1px solid var(--line);background:${o.status==="paid"?"#1f8f4e":"none"};color:${o.status==="paid"?"#fff":"inherit"};border-radius:2px">${o.status==="paid"?"Paid":"Pending"}</button><button data-del="${esc(o.id)}" style="font-size:12px;padding:4px 8px;border:1px solid var(--line);background:none;border-radius:2px">Delete</button></div></div>`).join(""):`<div class="empty">No orders logged yet.</div>`;
+}
+let D=null,filter="Semua",bag=[],editId=null,pendingImg=undefined,dirty=false,orderId=null;
+function genOrderId(){return"BLV"+Date.now().toString(36).toUpperCase()}
 const $=id=>document.getElementById(id);
 const rp=n=>"Rp"+Number(n||0).toLocaleString("id-ID");
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -224,9 +243,11 @@ function ask(o){return new Promise(res=>{
 })}
 function toast(t){const e=$("toast");e.textContent=t;e.classList.add("on");clearTimeout(toast.t);toast.t=setTimeout(()=>e.classList.remove("on"),2200)}
 function draft(){try{const v=localStorage.getItem(KEY);return v?JSON.parse(v):null}catch(e){return null}}
-function persist(){try{localStorage.setItem(KEY,JSON.stringify(D))}catch(e){toast("Could not save draft — storage is full or blocked")}}
+function setDirty(v){dirty=v;$("dirtyB").style.display=v?"inline-block":"none"}
+function persist(){setDirty(true);try{localStorage.setItem(KEY,JSON.stringify(D))}catch(e){toast("Could not save draft — storage is full or blocked")}}
 async function load(){
   D=draft();
+  setDirty(!!D);
   if(!D){try{const r=await fetch("products.json",{cache:"no-store"});if(r.ok)D=await r.json()}catch(e){}}
   if(!D||!Array.isArray(D.products))D=JSON.parse(JSON.stringify(SEED));
   D.settings=Object.assign({wa:"",pin:"1234"},D.settings);
@@ -247,7 +268,7 @@ function render(){
     <div class="row"><span class="price">${rp(p.price)}</span><button class="add" data-add="${p.id}" ${p.sold?"disabled":""}>Add to bag</button></div>
     <div class="tools"><button data-edit="${p.id}">Edit</button><button data-del="${p.id}">Delete</button></div>
   </article>`).join(""):`<div class="empty">Belum ada produk di kategori ini.</div>`;
-  renderBag();
+  renderBag();updateWaF();
 }
 function renderBag(){
   const n=bag.reduce((a,b)=>a+b.q,0);$("bagN").textContent=n;
@@ -263,7 +284,7 @@ $("grid").onclick=e=>{
   const t=e.target.dataset;
   if(t.add){const b=bag.find(x=>x.id===t.add);b?b.q++:bag.push({id:t.add,q:1});renderBag();toast("Added to bag")}
   if(t.edit)openP(t.edit);
-  if(t.del)ask({title:"Delete this product?",text:"This removes it from your draft.",ok:"Delete"}).then(y=>{if(y){D.products=D.products.filter(p=>p.id!==t.del);bag=bag.filter(b=>b.id!==t.del);persist();render()}});
+  if(t.del)ask({title:"Delete this product?",text:"This removes it from your draft.",ok:"Delete"}).then(y=>{if(y){D.products=D.products.filter(p=>p.id!==t.del);bag=bag.filter(b=>b.id!==t.del);persist();render();toast("Product deleted — draft only, click Publish to go live")}});
 };
 $("items").onclick=e=>{const t=e.target.dataset;if(!t.q)return;const b=bag.find(x=>x.id===t.id);b.q+=+t.q;if(b.q<1)bag=bag.filter(x=>x!==b);renderBag()};
 var pendingQ;
@@ -276,19 +297,24 @@ $("payC").onclick=()=>{const n=D.settings.no||"";try{navigator.clipboard.writeTe
 $("checkout").onclick=()=>{
   if(!bag.length)return toast("Your bag is empty");
   const s=D.settings;let t=0;bag.forEach(b=>{const p=D.products.find(x=>x.id===b.id);if(p)t+=p.price*b.q});
+  orderId=genOrderId();
   if(!(s.bank||s.no||s.qris))return sendWa();
   $("payT").textContent=rp(t);
-  $("payB").innerHTML=((s.bank||s.no)?`<div style="border:1px solid var(--line);padding:12px 14px;border-radius:2px"><div style="color:var(--mute);font-size:13px">${esc(s.bank)}</div><div style="font-size:20px;font-weight:500;letter-spacing:.04em">${esc(s.no)}</div><div style="font-size:14px">a.n. ${esc(s.name)}</div></div>`:"")+(s.qris?`<img src="${s.qris}" alt="QRIS" style="width:100%;max-width:280px;display:block;margin:14px auto 0">`:"")+(s.note?`<p style="font-size:14px">${esc(s.note)}</p>`:"");
+  $("payB").innerHTML=`<div style="color:var(--mute);font-size:13px;margin-bottom:10px">Order ID: <b>${esc(orderId)}</b> — sebut kode ini saat kirim bukti bayar</div>`+((s.bank||s.no)?`<div style="border:1px solid var(--line);padding:12px 14px;border-radius:2px"><div style="color:var(--mute);font-size:13px">${esc(s.bank)}</div><div style="font-size:20px;font-weight:500;letter-spacing:.04em">${esc(s.no)}</div><div style="font-size:14px">a.n. ${esc(s.name)}</div></div>`:"")+(s.qris?`<img src="${s.qris}" alt="QRIS" style="width:100%;max-width:280px;display:block;margin:14px auto 0">`:"")+(s.note?`<p style="font-size:14px">${esc(s.note)}</p>`:"");
   $("payC").style.display=s.no?"block":"none";
   $("pay").classList.add("on");
 };
+function waNumber(){let wa=(D.settings.wa||"").replace(/\D/g,"");if(wa.startsWith("0"))wa="62"+wa.slice(1);return wa}
+function openWa(url){const a=document.createElement("a");a.href=url;a.target="_blank";a.rel="noopener noreferrer";document.body.appendChild(a);a.click();a.remove()}
 function sendWa(){
   if(!bag.length)return toast("Your bag is empty");
+  if(!orderId)orderId=genOrderId();
   let t=0;const lines=bag.map(b=>{const p=D.products.find(x=>x.id===b.id);t+=p.price*b.q;return`- ${p.name} x${b.q} = ${rp(p.price*b.q)}`});
-  const msg=`Halo BELLAVE MILANO, saya mau pesan:\n${lines.join("\n")}\nTotal: ${rp(t)}${D.settings.bank||D.settings.no||D.settings.qris?"\nPembayaran: transfer/QRIS (bukti menyusul)":""}`;
-  let wa=(D.settings.wa||"").replace(/\D/g,"");if(wa.startsWith("0"))wa="62"+wa.slice(1);
-  if(wa){const w=window.open(`https://wa.me/${wa}?text=${encodeURIComponent(msg)}`,"_blank");if(!w)toast("Popup diblokir. Izinkan popup lalu coba lagi.")}
+  const msg=`Halo BELLAVE MILANO, saya mau pesan (Order ID: ${orderId}):\n${lines.join("\n")}\nTotal: ${rp(t)}${D.settings.bank||D.settings.no||D.settings.qris?"\nPembayaran: transfer/QRIS (bukti menyusul, sebutkan Order ID di atas)":""}`;
+  const wa=waNumber();
+  if(wa)openWa(`https://wa.me/${wa}?text=${encodeURIComponent(msg)}`);
   else{try{navigator.clipboard.writeText(msg)}catch(e){}toast("Order summary copied. Add a WhatsApp number in Store settings.")}
+  orderId=null;
 };
 /* admin */
 function login(){
@@ -299,7 +325,8 @@ function login(){
 }
 $("brand").addEventListener("dblclick",e=>{e.preventDefault();login()});
 $("adminL").onclick=login;
-$("waF").onclick=()=>{let wa=(D.settings.wa||"").replace(/\D/g,"");if(wa.startsWith("0"))wa="62"+wa.slice(1);if(!wa)return toast("Nomor WhatsApp belum diisi");window.open(`https://wa.me/${wa}`,"_blank")};
+function updateWaF(){const wa=waNumber();$("waF").href=wa?`https://wa.me/${wa}`:"#"}
+$("waF").onclick=e=>{if(!waNumber()){e.preventDefault();toast("Nomor WhatsApp belum diisi")}};
 window.addEventListener("hashchange",()=>{if(location.hash==="#admin")login()});
 $("outP").onclick=()=>{document.body.classList.remove("admin");history.replaceState(null,"",location.pathname)};
 function openP(id){
@@ -325,27 +352,40 @@ $("pmS").onclick=()=>{
   const data={name,cat:$("fCat").value.trim()||"Lainnya",price,desc:$("fDesc").value.trim(),sold:$("fSold").checked};
   if(editId){const p=D.products.find(x=>x.id===editId);Object.assign(p,data);if(pendingImg!==undefined)p.img=pendingImg}
   else D.products.unshift({id:"p"+Date.now(),img:pendingImg||"",...data});
-  persist();render();$("pm").classList.remove("on");toast("Product saved");
+  persist();render();$("pm").classList.remove("on");toast("Product saved — draft only, click Publish to go live");
 };
 function fillCm(v){$("cmF").innerHTML=SITE_FIELDS.map(([k,l,m])=>`<label for="c_${k}">${l}</label>${m?`<textarea id="c_${k}" rows="3">${esc(v[k])}</textarea>`:`<input id="c_${k}" value="${esc(v[k])}">`}`).join("")}
 $("cmP").onclick=()=>{fillCm(D.site);$("cm").classList.add("on")};
 $("cmX").onclick=()=>$("cm").classList.remove("on");
 $("cmR").onclick=()=>fillCm(SITE_DEF);
-$("cmS").onclick=()=>{SITE_FIELDS.forEach(([k])=>{D.site[k]=$("c_"+k).value.trim()||SITE_DEF[k]});persist();applySite();$("cm").classList.remove("on");toast("Content saved")};
+$("cmS").onclick=()=>{SITE_FIELDS.forEach(([k])=>{D.site[k]=$("c_"+k).value.trim()||SITE_DEF[k]});persist();applySite();$("cm").classList.remove("on");toast("Content saved — draft only, click Publish to go live")};
 $("setP").onclick=()=>{$("sWa").value=D.settings.wa||"";$("sPin").value=D.settings.pin;fillPay();$("sm").classList.add("on")};
 $("smX").onclick=()=>$("sm").classList.remove("on");
-$("smS").onclick=()=>{D.settings.wa=$("sWa").value.replace(/\D/g,"");D.settings.pin=$("sPin").value.trim()||"1234";Object.assign(D.settings,{bank:$("sBank").value.trim(),no:$("sNo").value.trim(),name:$("sName").value.trim(),note:$("sNote").value.trim()});if(pendingQ!==undefined)D.settings.qris=pendingQ;persist();$("sm").classList.remove("on");toast("Settings saved")};
-$("rst").onclick=()=>ask({title:"Discard your draft?",text:"Your unpublished changes will be lost.",ok:"Discard"}).then(y=>{if(y){try{localStorage.removeItem(KEY)}catch(e){}D=null;load().then(()=>{$("sm").classList.remove("on");toast("Draft discarded")})}});
+$("smS").onclick=()=>{D.settings.wa=$("sWa").value.replace(/\D/g,"");D.settings.pin=$("sPin").value.trim()||"1234";Object.assign(D.settings,{bank:$("sBank").value.trim(),no:$("sNo").value.trim(),name:$("sName").value.trim(),note:$("sNote").value.trim()});if(pendingQ!==undefined)D.settings.qris=pendingQ;persist();updateWaF();$("sm").classList.remove("on");toast("Settings saved — draft only, click Publish to go live")};
+$("rst").onclick=()=>ask({title:"Discard your draft?",text:"Your unpublished changes will be lost.",ok:"Discard"}).then(y=>{if(y){try{localStorage.removeItem(KEY)}catch(e){}D=null;load().then(()=>{setDirty(false);$("sm").classList.remove("on");toast("Draft discarded")})}});
 function showJson(){$("jT").value=JSON.stringify(D,null,1);$("jm").classList.add("on")}
 $("jX").onclick=()=>$("jm").classList.remove("on");
-$("jC").onclick=()=>{$("jT").select();try{navigator.clipboard.writeText($("jT").value).then(()=>toast("Copied"),()=>toast("Press Ctrl+C to copy"))}catch(e){toast("Press Ctrl+C to copy")}};
+$("jC").onclick=()=>{$("jT").select();try{navigator.clipboard.writeText($("jT").value).then(()=>{setDirty(false);toast("Copied — now save it as products.json and upload to GitHub")},()=>toast("Press Ctrl+C to copy"))}catch(e){toast("Press Ctrl+C to copy")}};
 $("expP").onclick=async()=>{
   let dl=null;try{dl=await claude.use("downloads")}catch(e){}
-  if(!dl){if(typeof claude==="undefined"){const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([JSON.stringify(D,null,1)],{type:"application/json"}));a.download="products.json";a.click();return toast("Upload products.json to your GitHub repo to publish")}return showJson()}
-  try{await dl.save({filename:"products.json",data:JSON.stringify(D,null,1)});toast("Upload products.json to your GitHub repo to publish")}catch(e){showJson()}
+  if(!dl){if(typeof claude==="undefined"){const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([JSON.stringify(D,null,1)],{type:"application/json"}));a.download="products.json";a.click();setDirty(false);return toast("Downloaded — upload products.json to your GitHub repo now so everyone sees the changes")}return showJson()}
+  try{await dl.save({filename:"products.json",data:JSON.stringify(D,null,1)});setDirty(false);toast("Downloaded — upload products.json to your GitHub repo now so everyone sees the changes")}catch(e){showJson()}
 };
 $("impP").onclick=()=>$("impF").click();
 $("impF").onchange=e=>{const f=e.target.files[0];if(!f)return;f.text().then(t=>{try{const j=JSON.parse(t);if(!Array.isArray(j.products))throw 0;D=j;D.settings=Object.assign({wa:"",pin:"1234"},D.settings);persist();render();toast("Imported")}catch(x){toast("That file is not a valid products.json")}})};
+$("ordP").onclick=()=>{renderOrders();$("om").classList.add("on")};
+$("omX").onclick=()=>$("om").classList.remove("on");
+$("oAdd").onclick=()=>{
+  const id=$("oId").value.trim();if(!id)return toast("Enter an Order ID");
+  ORDERS.unshift({id,total:$("oTotal").value.trim(),status:"pending"});
+  persistOrders();$("oId").value="";$("oTotal").value="";renderOrders();
+};
+$("oList").onclick=e=>{
+  const t=e.target.dataset;
+  if(t.tog){const o=ORDERS.find(x=>x.id===t.tog);o.status=o.status==="paid"?"pending":"paid";persistOrders();renderOrders()}
+  if(t.del){ORDERS=ORDERS.filter(x=>x.id!==t.del);persistOrders();renderOrders()}
+};
+loadOrders();
 load();
 </script>
 </body>
